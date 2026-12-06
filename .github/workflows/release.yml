@@ -1,48 +1,63 @@
-name: Build and Release
+name: Publish versioned image
 
 on:
-  release:
-    types: [published]
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+  packages: write
 
 jobs:
-  build:
+  publish:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
 
-      - name: Compute manifest
-        id: manifest
-        run: |
-          echo -n "::set-output name=manifest::"
-          # Assume that we are on a tag named vX.Y.Z
-          cat manifest.json | sed "s/__VERSION__/${GITHUB_REF##*/v}/" | jq -c .
-
-      - name: Compute Docker metadata
-        id: meta
-        uses: docker/metadata-action@v3
+      - name: Set up Go
+        uses: actions/setup-go@v5
         with:
-          images: |
-            ghcr.io/kamelnetworks/sonic_exporter
-          tags: |
-            type=schedule
-            type=ref,event=tag
-            type=sha
-          labels: |
-            com.azure.sonic.manifest=${{ steps.manifest.outputs.manifest }}
+          go-version-file: go.mod
+          cache: true
 
-      - name: Login to GHCR
-        uses: docker/login-action@v2
+      - name: Test
+        run: go test ./...
+
+      - name: Compute version and image metadata
+        id: meta
+        run: |
+          manifest_version="${GITHUB_REF_NAME#v}"
+          manifest_version="$(printf '%s' "$manifest_version" | tr '[:upper:]' '[:lower:]')"
+          tag_version="${manifest_version//+/_}"
+          hash="$(git rev-parse --short=12 HEAD)"
+          manifest="$(sed "s/__VERSION__/${manifest_version}/" manifest.json | jq -c .)"
+          echo "manifest_version=${manifest_version}" >> "$GITHUB_OUTPUT"
+          echo "tag_version=${tag_version}" >> "$GITHUB_OUTPUT"
+          echo "hash=${hash}" >> "$GITHUB_OUTPUT"
+          echo "manifest=${manifest}" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push
-        id: docker_build
-        uses: docker/build-push-action@v2
+        uses: docker/build-push-action@v6
         with:
           context: .
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          platforms: linux/amd64
+          tags: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag_version }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.manifest_version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            com.azure.sonic.manifest=${{ steps.meta.outputs.manifest }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.manifest_version }}
+            GIT_HASH=${{ steps.meta.outputs.hash }}

@@ -2,18 +2,18 @@ import click
 import utilities_common.cli as clicommon
 
 
-@click.group()
+@click.group(name='sonic-exporter')
 def sonic_exporter():
-    """Configure Prometheus exporter for SONiC"""
+    """Configure the Prometheus exporter for SONiC."""
     pass
 
 
 @sonic_exporter.command('port')
-@click.argument('port', required=True, type=int)
+@click.argument('port', required=True, type=click.IntRange(1, 65535))
 @clicommon.pass_db
 def set_port(db, port):
     """Set the port that the exporter is listening to."""
-    db.cfgdb.mod_entry('SONIC_EXPORTER', 'default', {'port': port})
+    db.cfgdb.mod_entry('SONIC_EXPORTER', 'default', {'port': str(port)})
 
 
 @sonic_exporter.command('vrf')
