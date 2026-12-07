@@ -2,95 +2,44 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/syslog"
 	"net"
 	"net/http"
-	"os"
-	"runtime"
-	"runtime/debug"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
-	"github.com/go-redis/redis/v8"
 	"github.com/prometheus/client_golang/prometheus"
 	promcollectors "github.com/prometheus/client_golang/prometheus/collectors"
-	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
 	lsyslog "github.com/sirupsen/logrus/hooks/syslog"
 )
-
-var (
-	Version = "(devel)"
-	GitHash = "(no hash)"
-
-	exporterInfoMetric = promauto.NewGaugeVec(prometheus.GaugeOpts{
-		Name: "sonic_exporter_build_info",
-		Help: "This info metric contains build information for about the exporter",
-	}, []string{
-		"exporter_version", "exporter_revision", "go_version",
-		"lib_prometheus_version", "lib_node_version"})
-)
-
-const (
-	RedisDB_Counters = 2
-	RedisDB_Config   = 4
-	RedisDB_State    = 6
-)
-
-type BuildInfo struct {
-	version        string
-	gitHash        string
-	goVersion      string
-	promLibVersion string
-	nodeLibVersion string
-}
 
 type ExporterConfig struct {
 	Port int
 	VRF  string
 }
 
-func getBuildInfo() BuildInfo {
-	info, ok := debug.ReadBuildInfo()
-	// don't overwrite the version if it was set by -ldflags=-X
-	if ok && Version == "(devel)" {
-		mod := &info.Main
-		if mod.Replace != nil {
-			mod = mod.Replace
-		}
-		Version = mod.Version
-	}
-	// remove leading `v`
-	massagedVersion := strings.TrimPrefix(Version, "v")
-	bi := BuildInfo{
-		version:        massagedVersion,
-		gitHash:        GitHash,
-		goVersion:      runtime.Version(),
-		promLibVersion: "(unknown)",
-		nodeLibVersion: "(unknown)",
-	}
-	if ok {
-		for _, d := range info.Deps {
-			if d.Path == "github.com/prometheus/client_golang" {
-				bi.promLibVersion = d.Version
-			}
-			if d.Path == "github.com/prometheus/node_exporter" {
-				bi.nodeLibVersion = d.Version
-			}
-		}
-	}
-	exporterInfoMetric.With(prometheus.Labels{
+func buildInfoMetric(bi BuildInfo) prometheus.Collector {
+	metric := prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "sonic_exporter_build_info",
+		Help: "Build information for the SONiC Prometheus exporter.",
+	}, []string{
+		"exporter_version", "exporter_revision", "go_version",
+		"lib_prometheus_version", "lib_node_version",
+	})
+	metric.With(prometheus.Labels{
 		"exporter_version":       bi.version,
 		"exporter_revision":      bi.gitHash,
 		"go_version":             bi.goVersion,
 		"lib_prometheus_version": bi.promLibVersion,
 		"lib_node_version":       bi.nodeLibVersion,
 	}).Set(1)
-	return bi
+	return metric
 }
 
 func attachToVRF(vrf string) func(string, string, syscall.RawConn) error {
@@ -105,10 +54,7 @@ func attachToVRF(vrf string) func(string, string, syscall.RawConn) error {
 		if err := c.Control(fn); err != nil {
 			return err
 		}
-		if operr != nil {
-			return operr
-		}
-		return nil
+		return operr
 	}
 }
 
@@ -122,43 +68,90 @@ func metricsHandler(w http.ResponseWriter, r *http.Request, log *logrus.Logger, 
 	log.Infof("Metrics reporting done, took %.3f seconds", duration)
 }
 
-func loadAndWatchConfig(log *logrus.Logger) *ExporterConfig {
-	ctx := context.Background()
-
-	configdb := redis.NewClient(&redis.Options{
-		Network:  "unix",
-		Addr:     "/var/run/redis/redis.sock",
-		Password: "",
-		DB:       RedisDB_Config,
-	})
-
+func readExporterConfig(ctx context.Context, configdb redis.Cmdable) (*ExporterConfig, error) {
 	cfg, err := configdb.HGetAll(ctx, "SONIC_EXPORTER|default").Result()
 	if err != nil {
-		log.Fatalf("Failed to read configuration from redis: %v", err)
+		return nil, fmt.Errorf("read configuration from Redis: %w", err)
 	}
-	cfgpat := fmt.Sprintf("__keyspace@%d__:%s", RedisDB_Config, "SONIC_EXPORTER|default")
-	cfgch := configdb.PSubscribe(ctx, cfgpat).Channel()
-	go func() {
-		<-cfgch
-		log.Info("Configuration change detected, restarting exporter...")
-		os.Exit(0)
-	}()
 
-	var port int64 = 9893 // Registered Prometheus exporter port
-	if v, found := cfg["port"]; found {
-		port, err = strconv.ParseInt(v, 10, 16)
-		if err != nil {
-			log.Fatalf("Failed to parse port number %q: %v", v, err)
+	port := int64(9893) // Registered Prometheus exporter port
+	if value, found := cfg["port"]; found {
+		parsed, err := strconv.ParseInt(value, 10, 32)
+		if err != nil || parsed < 1 || parsed > 65535 {
+			return nil, fmt.Errorf("invalid port number %q", value)
 		}
+		port = parsed
 	}
-	vrf := ""
-	if v, found := cfg["vrf"]; found {
-		vrf = v
-	}
+
 	return &ExporterConfig{
 		Port: int(port),
-		VRF:  vrf,
+		VRF:  cfg["vrf"],
+	}, nil
+}
+
+// loadAndWatchConfig publishes the initial exporter configuration and every
+// subsequent SONIC_EXPORTER|default change on updates. The caller keeps the
+// process and listener alive; a configuration change must not exit the unit
+// because the 202611 sonic-package-manager systemd template does not set
+// Restart=.
+func loadAndWatchConfig(ctx context.Context, log *logrus.Logger, redisCfg redisClientConfig, updates chan<- ExporterConfig) error {
+	configdb, err := newRedisClient(redisCfg, log)
+	if err != nil {
+		return fmt.Errorf("connect to CONFIG_DB: %w", err)
 	}
+	defer configdb.Close()
+
+	cfgpat := fmt.Sprintf("__keyspace@%d__:%s", redisDBConfig, "SONIC_EXPORTER|default")
+	cfgch := configdb.PSubscribe(ctx, cfgpat).Channel()
+
+	config, err := readExporterConfig(ctx, configdb)
+	if err != nil {
+		return err
+	}
+	updates <- *config
+
+	for range cfgch {
+		log.Info("Configuration change detected, reloading exporter listener")
+		config, err := readExporterConfig(ctx, configdb)
+		if err != nil {
+			log.WithError(err).Error("Failed to reload configuration")
+			continue
+		}
+		updates <- *config
+	}
+	return nil
+}
+
+func listenForConfig(config ExporterConfig) (net.Listener, error) {
+	lc := net.ListenConfig{Control: attachToVRF(config.VRF)}
+	return lc.Listen(context.Background(), "tcp", fmt.Sprintf(":%d", config.Port))
+}
+
+func startHTTPServer(ln net.Listener, mux *http.ServeMux, log *logrus.Logger) *http.Server {
+	server := &http.Server{Handler: mux}
+	go func() {
+		if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.WithError(err).Error("HTTP server stopped")
+		}
+	}()
+	return server
+}
+
+func newHTTPMux(log *logrus.Logger, registry *prometheus.Registry) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
+		metricsHandler(w, r, log, registry)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<html>
+		<head><title>SONiC Exporter</title></head>
+		<body>
+		<h1>SONiC Exporter</h1>
+		<p><a href="/metrics">Metrics</a></p>
+		</body>
+		</html>`))
+	})
+	return mux
 }
 
 func main() {
@@ -168,19 +161,15 @@ func main() {
 		DisableColors:    true,
 		DisableTimestamp: true,
 	})
-	// Enable this for verbose logging (including node_exporter debug logs)
-	// log.SetLevel(logrus.DebugLevel)
 
 	// SONiC rsyslog format is {container_name}#{binary}
 	tag := "sonic_exporter#/sonic_exporter"
-	// TODO: We should look up this IP or pass it as an argument or something.
-	// In SONiC it seems that where the rsyslog receiver is vary when doing
-	// multi-ASCI platforms.
 	hook, err := lsyslog.NewSyslogHook("udp", "127.0.0.1:514", syslog.LOG_INFO, tag)
 	if err != nil {
-		panic(err)
+		log.WithError(err).Warn("Unable to connect to the SONiC rsyslog receiver")
+	} else {
+		log.Hooks.Add(hook)
 	}
-	log.Hooks.Add(hook)
 
 	log.WithFields(logrus.Fields{
 		"exporter-version":       bi.version,
@@ -189,54 +178,91 @@ func main() {
 		"lib-node-version":       bi.nodeLibVersion,
 	}).Info("Starting up")
 
-	config := loadAndWatchConfig(log)
+	ctx := context.Background()
+	configUpdates := make(chan ExporterConfig, 4)
+	configErr := make(chan error, 1)
+	go func() {
+		configErr <- loadAndWatchConfig(ctx, log, defaultRedisClientConfig(redisDBConfig), configUpdates)
+	}()
 
+	var config ExporterConfig
+	select {
+	case config = <-configUpdates:
+	case err := <-configErr:
+		log.Fatalf("Failed to load configuration: %v", err)
+	}
 	log.WithFields(logrus.Fields{
 		"port": config.Port,
 		"vrf":  config.VRF,
-	}).Infof("Configuration loaded")
-
-	listen := fmt.Sprintf(":%d", config.Port)
-	lc := net.ListenConfig{Control: attachToVRF(config.VRF)}
-	ln, err := lc.Listen(context.Background(), "tcp", listen)
-	if err != nil {
-		log.Fatalf("Failed to listen: %v", err)
-	}
-	defer ln.Close()
+	}).Info("Configuration loaded")
 
 	if err := InitNodeFlags(); err != nil {
 		log.Fatalf("Failed to initialize node collector flags: %v", err)
 	}
 
+	countersClient, err := newRedisClient(defaultRedisClientConfig(redisDBCounters), log)
+	if err != nil {
+		log.Fatalf("Failed to connect to COUNTERS_DB: %v", err)
+	}
+	stateClient, err := newRedisClient(defaultRedisClientConfig(redisDBState), log)
+	if err != nil {
+		log.Fatalf("Failed to connect to STATE_DB: %v", err)
+	}
+
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(promcollectors.NewProcessCollector(promcollectors.ProcessCollectorOpts{}))
 	registry.MustRegister(promcollectors.NewGoCollector())
-	registry.MustRegister(exporterInfoMetric)
+	registry.MustRegister(buildInfoMetric(bi))
 	nc, err := NewNodeCollector(log)
 	if err != nil {
 		log.Fatalf("Failed to create node collector: %v", err)
 	}
 	registry.MustRegister(nc)
+	registry.MustRegister(NewSonicCollector(log, countersClient, stateClient))
+	mux := newHTTPMux(log, registry)
 
-	http.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
-		metricsHandler(w, r, log, registry)
-	})
-	go func() {
-		if err := http.Serve(ln, nil); err != nil {
-			log.Fatalf("Unable to serve: %v", err)
+	ln, err := listenForConfig(config)
+	if err != nil {
+		log.Fatalf("Failed to listen: %v", err)
+	}
+	server := startHTTPServer(ln, mux, log)
+	log.Infof("SONiC Prometheus exporter running on port %d (VRF %q)", config.Port, config.VRF)
+
+	for {
+		select {
+		case newConfig := <-configUpdates:
+			if newConfig == config {
+				continue
+			}
+			log.WithFields(logrus.Fields{
+				"old-port": config.Port,
+				"old-vrf":  config.VRF,
+				"new-port": newConfig.Port,
+				"new-vrf":  newConfig.VRF,
+			}).Info("Applying new exporter configuration")
+
+			_ = server.Close()
+
+			newLn, err := listenForConfig(newConfig)
+			if err != nil {
+				log.WithError(err).Error("Failed to listen with the new configuration, restoring previous listener")
+				newLn, err = listenForConfig(config)
+				if err != nil {
+					log.Fatalf("Failed to restore previous listener: %v", err)
+				}
+			} else {
+				config = newConfig
+			}
+
+			server = startHTTPServer(newLn, mux, log)
+			log.Infof("SONiC Prometheus exporter running on port %d (VRF %q)", config.Port, config.VRF)
+		case err := <-configErr:
+			if err != nil {
+				log.WithError(err).Error("Configuration watcher stopped; keeping the current listener")
+			} else {
+				log.Warn("Configuration watcher stopped; keeping the current listener")
+			}
+			configErr = nil
 		}
-	}()
-
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`<html>
-		<head><title>SONiC Exporter</title></head>
-		<body>
-		<h1>SONiC Exporter</h1>
-		<p><a href="/metrics">Metrics</a></p>
-		</body>
-		</html>`))
-	})
-
-	log.Infof("SONiC Prometheus exporter running")
-	select {}
+	}
 }

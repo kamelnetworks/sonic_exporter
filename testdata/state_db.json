@@ -1,0 +1,92 @@
+{
+  "PORT_TABLE|Ethernet0": {
+    "alias": "Ethernet0",
+    "admin_status": "up",
+    "oper_status": "up",
+    "speed": "100000",
+    "mtu": "9100"
+  },
+  "PORT_TABLE|Ethernet4": {
+    "alias": "Ethernet4",
+    "admin_status": "down",
+    "netdev_oper_status": "down",
+    "speed": "400000",
+    "mtu": "9100"
+  },
+  "TRANSCEIVER_INFO|Ethernet0": {
+    "type": "QSFP28-100G-DR",
+    "vendor_name": "Acme Optics",
+    "vendor_part_number": "ACME-100G-DR",
+    "serial_number": "ACME0001"
+  },
+  "TRANSCEIVER_INFO|Ethernet4": {
+    "type": "QSFP28-100G-DR",
+    "vendor_name": "Acme Optics",
+    "vendor_part_number": "ACME-100G-DR",
+    "serial_number": "ACME0002"
+  },
+  "TRANSCEIVER_DOM_SENSOR|Ethernet0": {
+    "temperature": "35.5",
+    "voltage": "3.3",
+    "rx1power": "0.5",
+    "tx1power": "0.4",
+    "rx1bias": "6.1",
+    "tx1bias": "6.2",
+    "rx2power": "N/A",
+    "tx2power": "-1.2"
+  },
+  "PSU_INFO|PSU 1": {
+    "presence": "true",
+    "status": "true",
+    "temp": "30.0",
+    "voltage": "12.0",
+    "current": "8.0",
+    "power": "96.0",
+    "input_voltage": "220.25",
+    "input_current": "0.72",
+    "max_power": "750"
+  },
+  "PSU_INFO|PSU 2": {
+    "presence": "false",
+    "status": "false",
+    "temp": "N/A",
+    "voltage": "N/A",
+    "current": "N/A",
+    "power": "N/A",
+    "input_voltage": "N/A",
+    "input_current": "N/A",
+    "max_power": "N/A"
+  },
+  "FAN_INFO|Fantray1 fan 1": {
+    "presence": "true",
+    "status": "true",
+    "speed": "60",
+    "speed_target": "65",
+    "is_under_speed": "false",
+    "is_over_speed": "false"
+  },
+  "FAN_INFO|Fantray2 fan 1": {
+    "presence": "false",
+    "status": "false",
+    "speed": "N/A",
+    "speed_target": "N/A",
+    "is_under_speed": "N/A",
+    "is_over_speed": "N/A"
+  },
+  "TEMPERATURE_INFO|CPU Thermal": {
+    "temperature": "45.0",
+    "high_threshold": "80.0",
+    "low_threshold": "0.0",
+    "critical_high_threshold": "100.0",
+    "critical_low_threshold": "-10.0",
+    "warning_status": "false"
+  },
+  "TEMPERATURE_INFO|Board Thermal": {
+    "temperature": "N/A",
+    "high_threshold": "70.0",
+    "low_threshold": "5.0",
+    "critical_high_threshold": "90.0",
+    "critical_low_threshold": "-5.0",
+    "warning_status": "N/A"
+  }
+}

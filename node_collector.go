@@ -1,44 +1,64 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	promflag "github.com/alecthomas/kingpin/v2"
-	promlog "github.com/go-kit/log"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/node_exporter/collector"
 	"github.com/sirupsen/logrus"
 )
 
-type PromLogAdapter struct {
-	log *logrus.Logger
+type logrusSlogHandler struct {
+	log    *logrus.Logger
+	attrs  []slog.Attr
+	groups []string
 }
 
-func (l *PromLogAdapter) Log(vs ...interface{}) error {
-	kv := map[string]interface{}{}
-	for i := 0; i < len(vs); i += 2 {
-		k := fmt.Sprintf("%v", vs[i])
-		v := vs[i+1]
-		kv[k] = v
+func (h *logrusSlogHandler) Enabled(context.Context, slog.Level) bool {
+	return true
+}
+
+func (h *logrusSlogHandler) Handle(_ context.Context, record slog.Record) error {
+	fields := logrus.Fields{}
+	for _, attr := range h.attrs {
+		fields[attr.Key] = attr.Value.Any()
 	}
-	msg, ok := kv["msg"]
-	if !ok {
-		// Ignore log message without message
-		return nil
+	record.Attrs(func(attr slog.Attr) bool {
+		key := attr.Key
+		for _, group := range h.groups {
+			key = group + "." + key
+		}
+		fields[key] = attr.Value.Any()
+		return true
+	})
+
+	level := logrus.DebugLevel
+	switch {
+	case record.Level >= slog.LevelError:
+		level = logrus.ErrorLevel
+	case record.Level >= slog.LevelWarn:
+		level = logrus.WarnLevel
+	case record.Level >= slog.LevelInfo:
+		level = logrus.InfoLevel
 	}
-	delete(kv, "msg")
-	ilevel, ok := kv["level"]
-	if !ok {
-		ilevel = "debug"
-	}
-	delete(kv, "level")
-	level, err := logrus.ParseLevel(fmt.Sprintf("%s", ilevel))
-	if err != nil {
-		level = logrus.DebugLevel
-	}
-	l.log.WithFields(logrus.Fields(kv)).Logf(level, "node-library: %v", msg)
+	h.log.WithFields(fields).Log(level, "node-library: "+record.Message)
 	return nil
+}
+
+func (h *logrusSlogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	clone := *h
+	clone.attrs = append(append([]slog.Attr{}, h.attrs...), attrs...)
+	return &clone
+}
+
+func (h *logrusSlogHandler) WithGroup(name string) slog.Handler {
+	clone := *h
+	clone.groups = append(append([]string{}, h.groups...), name)
+	return &clone
 }
 
 type NodeCollector struct {
@@ -57,8 +77,7 @@ func (n NodeCollector) Collect(ch chan<- prometheus.Metric) {
 	wg.Add(len(n.Collectors))
 	for name, c := range n.Collectors {
 		go func(name string, c Collector) {
-			err := c.Update(ch)
-			if err != nil {
+			if err := c.Update(ch); err != nil {
 				n.log.Errorf("%s failed: %v", name, err)
 			}
 			wg.Done()
@@ -71,10 +90,10 @@ type Collector interface {
 	Update(ch chan<- prometheus.Metric) error
 }
 
-type CollectorFactory func(logger promlog.Logger) (collector.Collector, error)
+type CollectorFactory func(logger *slog.Logger) (collector.Collector, error)
 
 func NewNodeCollector(log *logrus.Logger) (*NodeCollector, error) {
-	promlogger := &PromLogAdapter{log}
+	promlogger := slog.New(&logrusSlogHandler{log: log})
 	nc := &NodeCollector{
 		Collectors: map[string]Collector{},
 		log:        log,
@@ -88,19 +107,14 @@ func NewNodeCollector(log *logrus.Logger) (*NodeCollector, error) {
 		{collector.NewConntrackCollector, "conntrack"},
 		{collector.NewDiskstatsCollector, "diskstats"},
 		{collector.NewEdacCollector, "edac"},
-		{collector.NewFilesystemCollector, "filesystem"},
 		{collector.NewHwMonCollector, "hwmon"},
 		{collector.NewLoadavgCollector, "loadavg"},
 		{collector.NewMeminfoCollector, "meminfo"},
-		// TODO: netclass seems to fail:
-		// level=error msg="netclass failed: could not get net class info: failed to read file \"/sys/class/net/Ethernet0/carrier\": invalid argument"
-		//{collector.NewNetClassCollector, "netclass"},
 		{collector.NewNetDevCollector, "netdev"},
 		{collector.NewNetStatCollector, "netstat"},
 		{collector.NewStatCollector, "stat"},
 		{collector.NewTimeCollector, "time"},
 		{collector.NewvmStatCollector, "vmstat"},
-		{collector.NewSystemdCollector, "systemd"},
 	} {
 		cc, err := c.cf(promlogger)
 		if err != nil {
@@ -113,8 +127,9 @@ func NewNodeCollector(log *logrus.Logger) (*NodeCollector, error) {
 
 func InitNodeFlags() error {
 	// Since node_exporter is not a library as such this is a pretty ugly
-	// way to set it up as a library. I expect this to break from time to time
-	// when the node library is upgraded.
+	// way to set it up as a library. The flags are registered by the
+	// collector package and have to be parsed before the collectors are
+	// constructed.
 	_, err := promflag.CommandLine.Parse([]string{
 		"--path.procfs", "/proc",
 	})

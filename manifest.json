@@ -3,38 +3,72 @@
     "package": {
         "version": "__VERSION__",
         "depends": [],
+        "breaks": [],
+        "base-os": {},
         "name": "sonic_exporter",
-        "description": "Prometheus exporter for SONiC"
+        "description": "Prometheus exporter for SONiC",
+        "init-cfg": {},
+        "changelog": {},
+        "debug-dump": ""
     },
     "service": {
         "name": "sonic_exporter",
-        "requires": [],
-        "after": [],
+        "requires": [
+            "database"
+        ],
+        "requisite": [],
+        "wanted-by": [],
+        "after": [
+            "database"
+        ],
         "before": [],
+        "dependent": [],
         "dependent-of": [],
+        "post-start-action": "",
+        "pre-shutdown-action": "",
         "asic-service": false,
         "host-service": true,
+        "delayed": false,
+        "check_up_status": false,
+        "stop-time": "10",
         "warm-shutdown": {
-            "after": [],
+            "after": [
+                "database"
+            ],
             "before": []
         },
         "fast-shutdown": {
-            "after": [],
+            "after": [
+                "database"
+            ],
             "before": []
+        },
+        "syslog": {
+            "support-rate-limit": true
         }
     },
     "container": {
         "privileged": false,
-        "volumes": [
-          "/run/systemd:/run/systemd:rw",
-          "/run/udev/data:/run/udev/data:ro",
-          "/sys:/sys:ro"
+        "cap-add": [],
+        "security-opt": [
+            "no-new-privileges"
         ],
+        "ulimits": [],
+        "devices": [],
+        "volumes": [
+            "/run/udev/data:/run/udev/data:ro"
+        ],
+        "mounts": [],
+        "environment": {},
         "tmpfs": []
     },
+    "processes": [],
     "cli": {
-        "config": "cli/config.py",
-        "show": "",
-        "clear": ""
+        "mandatory": false,
+        "show": [],
+        "config": [
+            "/cli/config.py"
+        ],
+        "clear": []
     }
 }
