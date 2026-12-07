@@ -107,7 +107,6 @@ func NewNodeCollector(log *logrus.Logger) (*NodeCollector, error) {
 		{collector.NewConntrackCollector, "conntrack"},
 		{collector.NewDiskstatsCollector, "diskstats"},
 		{collector.NewEdacCollector, "edac"},
-		{collector.NewFilesystemCollector, "filesystem"},
 		{collector.NewHwMonCollector, "hwmon"},
 		{collector.NewLoadavgCollector, "loadavg"},
 		{collector.NewMeminfoCollector, "meminfo"},
@@ -116,7 +115,6 @@ func NewNodeCollector(log *logrus.Logger) (*NodeCollector, error) {
 		{collector.NewStatCollector, "stat"},
 		{collector.NewTimeCollector, "time"},
 		{collector.NewvmStatCollector, "vmstat"},
-		{collector.NewSystemdCollector, "systemd"},
 	} {
 		cc, err := c.cf(promlogger)
 		if err != nil {

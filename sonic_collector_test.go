@@ -178,10 +178,10 @@ func TestSonicCollectorFixtures(t *testing.T) {
 
 	assertMetric(t, samples, "sonic_fan_present", map[string]string{"fan": "Fantray1 fan 1"}, 1)
 	assertMetric(t, samples, "sonic_fan_status", map[string]string{"fan": "Fantray2 fan 1"}, 0)
-	assertMetric(t, samples, "sonic_fan_speed_rpm", map[string]string{"fan": "Fantray1 fan 1"}, 12000)
-	assertMetric(t, samples, "sonic_fan_speed_target_rpm", map[string]string{"fan": "Fantray1 fan 1"}, 12500)
+	assertMetric(t, samples, "sonic_fan_speed_percent", map[string]string{"fan": "Fantray1 fan 1"}, 60)
+	assertMetric(t, samples, "sonic_fan_speed_target_percent", map[string]string{"fan": "Fantray1 fan 1"}, 65)
 	assertMetric(t, samples, "sonic_fan_under_speed", map[string]string{"fan": "Fantray1 fan 1"}, 0)
-	assertNoMetric(t, samples, "sonic_fan_speed_rpm", map[string]string{"fan": "Fantray2 fan 1"})
+	assertNoMetric(t, samples, "sonic_fan_speed_percent", map[string]string{"fan": "Fantray2 fan 1"})
 
 	assertMetric(t, samples, "sonic_temperature_celsius", map[string]string{"sensor": "CPU Thermal"}, 45)
 	assertMetric(t, samples, "sonic_temperature_high_threshold_celsius", map[string]string{"sensor": "CPU Thermal"}, 80)

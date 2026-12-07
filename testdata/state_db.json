@@ -60,8 +60,8 @@
   "FAN_INFO|Fantray1 fan 1": {
     "presence": "true",
     "status": "true",
-    "speed": "12000",
-    "speed_target": "12500",
+    "speed": "60",
+    "speed_target": "65",
     "is_under_speed": "false",
     "is_over_speed": "false"
   },

@@ -9,7 +9,7 @@ The exporter combines two sets of metrics:
   transceivers, PSUs, fans and temperature sensors).
 * **Control plane:** [`node_exporter`](https://github.com/prometheus/node_exporter/)
   collectors tuned for running inside a SONiC container (CPU, memory, disks,
-  filesystem, network, systemd and related host metrics).
+  network and related host metrics).
 
 The image is published to the public GHCR registry as
 `ghcr.io/kamelnetworks/sonic_exporter`.
@@ -63,8 +63,10 @@ Use `none` to return to the default VRF:
 sudo config sonic-exporter vrf none
 ```
 
-The exporter watches `CONFIG_DB` and restarts automatically after a
-configuration change.
+The exporter watches `CONFIG_DB` and recreates its listening socket in-process
+when `SONIC_EXPORTER|default` changes. The service stays running; no manual
+restart is needed after either the CLI command or a direct `sonic-db-cli`
+write.
 
 If the CLI plugin is not available (for example because installation used
 `--skip-host-plugins`), write the same configuration directly:
@@ -156,7 +158,7 @@ and IP ACLs.
 | `sonic_psu_input_voltage_volts` / `sonic_psu_input_current_amperes` | `psu` | Input voltage and current |
 | `sonic_psu_max_power_watts` | `psu` | Maximum rated power |
 | `sonic_fan_present` / `sonic_fan_status` | `fan` | Presence and health |
-| `sonic_fan_speed_rpm` / `sonic_fan_speed_target_rpm` | `fan` | Current and target speed |
+| `sonic_fan_speed_percent` / `sonic_fan_speed_target_percent` | `fan` | Current and target speed, as a percentage of maximum |
 | `sonic_fan_under_speed` / `sonic_fan_over_speed` | `fan` | Speed warnings |
 | `sonic_temperature_celsius` | `sensor` | Temperature reading |
 | `sonic_temperature_high_threshold_celsius` / `sonic_temperature_low_threshold_celsius` | `sensor` | Warning thresholds |

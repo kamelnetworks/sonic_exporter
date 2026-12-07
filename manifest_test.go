@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -55,6 +56,11 @@ func TestManifestIsValidFor202611PackageManager(t *testing.T) {
 	}
 	if len(manifest.Container.Volumes) == 0 {
 		t.Error("container volumes are missing")
+	}
+	for _, volume := range manifest.Container.Volumes {
+		if strings.Contains(volume, "dbus") || strings.Contains(volume, "/sys") {
+			t.Errorf("container volume %q grants unnecessary host access", volume)
+		}
 	}
 	if len(manifest.CLI.Config) != 1 || manifest.CLI.Config[0] != "/cli/config.py" {
 		t.Errorf("CLI config plugin = %v, want [/cli/config.py]", manifest.CLI.Config)

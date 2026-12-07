@@ -160,14 +160,14 @@ var (
 		"Fan status (1 = OK, 0 = fault).",
 		[]string{"fan"}, nil,
 	)
-	descFanSpeedRPM = prometheus.NewDesc(
-		"sonic_fan_speed_rpm",
-		"Fan speed in RPM.",
+	descFanSpeedPercent = prometheus.NewDesc(
+		"sonic_fan_speed_percent",
+		"Fan speed as a percentage of maximum speed.",
 		[]string{"fan"}, nil,
 	)
-	descFanSpeedTargetRPM = prometheus.NewDesc(
-		"sonic_fan_speed_target_rpm",
-		"Fan target speed in RPM.",
+	descFanSpeedTargetPercent = prometheus.NewDesc(
+		"sonic_fan_speed_target_percent",
+		"Fan target speed as a percentage of maximum speed.",
 		[]string{"fan"}, nil,
 	)
 	descFanUnderSpeed = prometheus.NewDesc(
@@ -273,8 +273,8 @@ func (c *SonicCollector) Describe(ch chan<- *prometheus.Desc) {
 
 	ch <- descFanPresent
 	ch <- descFanStatus
-	ch <- descFanSpeedRPM
-	ch <- descFanSpeedTargetRPM
+	ch <- descFanSpeedPercent
+	ch <- descFanSpeedTargetPercent
 	ch <- descFanUnderSpeed
 	ch <- descFanOverSpeed
 
@@ -539,10 +539,10 @@ func (c *SonicCollector) collectFans(ctx context.Context, ch chan<- prometheus.M
 			ch <- prometheus.MustNewConstMetric(descFanStatus, prometheus.GaugeValue, value, fan)
 		}
 		if value, ok := parseFloat(fields["speed"]); ok {
-			ch <- prometheus.MustNewConstMetric(descFanSpeedRPM, prometheus.GaugeValue, value, fan)
+			ch <- prometheus.MustNewConstMetric(descFanSpeedPercent, prometheus.GaugeValue, value, fan)
 		}
 		if value, ok := parseFloat(fields["speed_target"]); ok {
-			ch <- prometheus.MustNewConstMetric(descFanSpeedTargetRPM, prometheus.GaugeValue, value, fan)
+			ch <- prometheus.MustNewConstMetric(descFanSpeedTargetPercent, prometheus.GaugeValue, value, fan)
 		}
 		if value, ok := parseStatus(fields["is_under_speed"]); ok {
 			ch <- prometheus.MustNewConstMetric(descFanUnderSpeed, prometheus.GaugeValue, value, fan)
