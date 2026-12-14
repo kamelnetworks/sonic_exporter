@@ -285,6 +285,8 @@ func (c *SonicCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- descTemperatureCriticalLow
 	ch <- descTemperatureWarning
 
+	describeQueueBuffer(ch)
+
 	ch <- descACLRulePackets
 	ch <- descACLRuleBytes
 	ch <- descDBScrapeSuccess
@@ -301,6 +303,11 @@ func (c *SonicCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	if err := c.collectACLCounters(ctx, ch); err != nil {
 		c.log.WithError(err).Error("Failed to collect ACL counters")
+		countersOK = false
+	}
+
+	if err := c.collectQueueBuffer(ctx, ch); err != nil {
+		c.log.WithError(err).Error("Failed to collect queue and buffer counters")
 		countersOK = false
 	}
 
