@@ -127,6 +127,22 @@ All data-plane metrics use the `sonic_` namespace.
 | `sonic_port_rx_fec_symbol_errors_total` | `port` | FEC symbol errors |
 | `sonic_port_pfc_rx_packets_total` / `sonic_port_pfc_tx_packets_total` | `port`, `priority` | PFC packets per priority |
 
+### Egress queues and buffer pools
+
+| Metric | Labels | Source |
+| --- | --- | --- |
+| `sonic_queue_occupancy_bytes` | `port`, `queue` | Current queue occupancy |
+| `sonic_queue_dropped_packets_total` | `port`, `queue` | Queue drop counter |
+| `sonic_queue_shared_watermark_bytes` | `port`, `queue`, `window` | Shared buffer peak per queue |
+| `sonic_buffer_pool_occupancy_bytes` | `pool` | Current buffer-pool occupancy |
+| `sonic_buffer_pool_watermark_bytes` | `pool`, `window` | Buffer-pool peak |
+
+`queue` is the slot index from `COUNTERS_QUEUE_NAME_MAP`. The two watermark
+windows, `user` and `persistent`, use the same COUNTERS_DB tables as the SONiC
+watermark CLI. A series is present when its statistic is available in
+COUNTERS_DB. The exporter only reads these values, so scraping does not clear
+a watermark.
+
 ### ACL rules
 
 ACL counters come from `COUNTERS_DB` (`ACL_COUNTER_RULE_MAP` and the
